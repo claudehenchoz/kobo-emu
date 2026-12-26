@@ -1,0 +1,29 @@
+name = "Kobo Clara 2E"
+codename = "goldfinch"
+id = 386
+serial = "N5060000000000"
+kernel_version = "4.1.15"
+
+[panel]
+width = 1072
+height = 1448
+dpi = 300
+rotations = [3, 2, 1, 0]
+boot_rotation = 2
+
+[touch]
+protocol = "slots"
+mirror_x = true
+
+[hardware]
+ram_mib = 512
+cpus = 1
+battery = "battery"
+mixer = "aw99703-bl_FL1"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 103     # E60K20
+cpu = 10      # mx6sll
+customer = 9  # Kobo
+wifi = 16     # 88W8987, driver moal

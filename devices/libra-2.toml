@@ -1,0 +1,29 @@
+name = "Kobo Libra 2"
+codename = "io"
+id = 388
+serial = "N4180000000000"
+kernel_version = "4.1.15"
+
+[panel]
+width = 1264
+height = 1680
+dpi = 300
+rotations = [1, 0, 3, 2]
+boot_rotation = 0
+
+[touch]
+protocol = "slots"
+mirror_x = false
+
+[hardware]
+ram_mib = 512
+cpus = 1
+battery = "battery"
+mixer = "aw99703-bl_FL1"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 101     # E70K10
+cpu = 10      # mx6sll
+customer = 9  # Kobo
+wifi = 14     # RTL8723DS, driver 8723ds

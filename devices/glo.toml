@@ -1,0 +1,29 @@
+name = "Kobo Glo"
+codename = "kraken"
+id = 330
+serial = "N6130000000000"
+kernel_version = "2.6.35.3"
+
+[panel]
+width = 758
+height = 1024
+dpi = 212
+rotations = [1, 2, 3, 0]
+boot_rotation = 2
+
+[touch]
+protocol = "single"
+mirror_x = true
+
+[hardware]
+ram_mib = 256
+cpus = 1
+battery = "mc13892_bat"
+mixer = "none"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 24      # E606B0
+cpu = 2       # mx50
+customer = 9  # Kobo
+wifi = 7      # WC121A2, driver dhd

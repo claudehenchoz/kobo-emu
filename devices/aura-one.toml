@@ -1,0 +1,29 @@
+name = "Kobo Aura ONE"
+codename = "daylight"
+id = 373
+serial = "N7090000000000"
+kernel_version = "3.0.35+"
+
+[panel]
+width = 1404
+height = 1872
+dpi = 300
+rotations = [1, 2, 3, 0]
+boot_rotation = 2
+
+[touch]
+protocol = "phoenix"
+mirror_x = true
+
+[hardware]
+ram_mib = 512
+cpus = 1
+battery = "mc13892_bat"
+mixer = "rgb1"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 55      # E70Q00
+cpu = 5       # mx6sl
+customer = 9  # Kobo
+wifi = 8      # RTL8189, driver 8189fs

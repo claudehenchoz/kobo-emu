@@ -1,0 +1,30 @@
+name = "Kobo Elipsa"
+codename = "europa"
+id = 387
+serial = "N6040000000000"
+kernel_version = "4.9.56"
+
+[panel]
+width = 1404
+height = 1872
+dpi = 227
+rotations = [0, 1, 2, 3]
+boot_rotation = 3
+
+[touch]
+protocol = "slots"
+pen = true
+
+[hardware]
+soc = "allwinner"
+ram_mib = 1024
+cpus = 2
+battery = "battery"
+mixer = "none"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 94      # EA0P10
+cpu = 14      # b300
+customer = 9  # Kobo
+wifi = 11     # RTL8821CS, driver 8821cs

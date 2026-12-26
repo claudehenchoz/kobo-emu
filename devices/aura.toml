@@ -1,0 +1,29 @@
+name = "Kobo Aura"
+codename = "phoenix"
+id = 360
+serial = "N5140000000000"
+kernel_version = "2.6.35.3"
+
+[panel]
+width = 758
+height = 1024
+dpi = 212
+rotations = [1, 2, 3, 0]
+boot_rotation = 2
+
+[touch]
+protocol = "phoenix"
+mirror_x = true
+
+[hardware]
+ram_mib = 256
+cpus = 1
+battery = "mc13892_bat"
+mixer = "none"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 34      # E606F0
+cpu = 2       # mx50
+customer = 9  # Kobo
+wifi = 7      # WC121A2, driver dhd

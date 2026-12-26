@@ -1,0 +1,29 @@
+name = "Kobo Glo HD"
+codename = "alyssum"
+id = 371
+serial = "N4370000000000"
+kernel_version = "3.0.35+"
+
+[panel]
+width = 1072
+height = 1448
+dpi = 300
+rotations = [1, 2, 3, 0]
+boot_rotation = 2
+
+[touch]
+protocol = "phoenix"
+mirror_x = true
+
+[hardware]
+ram_mib = 512
+cpus = 1
+battery = "mc13892_bat"
+mixer = "none"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 46      # E60Q90
+cpu = 5       # mx6sl
+customer = 9  # Kobo
+wifi = 7      # WC121A2, driver dhd

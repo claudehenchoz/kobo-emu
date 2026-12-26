@@ -1,0 +1,33 @@
+name = "Kobo Clara Colour"
+codename = "spaColour"
+id = 393
+serial = "N3670000000000"
+kernel_version = "4.9.77"
+has_firmware_6 = true
+
+[panel]
+width = 1072
+height = 1448
+dpi = 300
+rotations = [3, 2, 1, 0]
+boot_rotation = 2
+
+[touch]
+protocol = "snow"
+mirror_x = true
+mirror_y = false
+
+[hardware]
+soc = "mediatek"
+ram_mib = 512
+cpus = 1
+battery = "bd71827_bat"
+mixer = "lm3630a_led"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 113     # E60T00
+cpu = 16      # mt8113t
+customer = 9  # Kobo
+wifi = 17     # MT8113T, driver wlan_drv_gen4m
+colour = true

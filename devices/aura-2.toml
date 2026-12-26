@@ -1,0 +1,29 @@
+name = "Kobo Aura Edition 2"
+codename = "star"
+id = 375
+serial = "N2360000000000"
+kernel_version = "3.0.35+"
+
+[panel]
+width = 758
+height = 1024
+dpi = 212
+rotations = [1, 2, 3, 0]
+boot_rotation = 2
+
+[touch]
+protocol = "phoenix"
+mirror_x = true
+
+[hardware]
+ram_mib = 512
+cpus = 1
+battery = "mc13892_bat"
+mixer = "none"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 59      # E60QL0
+cpu = 5       # mx6sl
+customer = 9  # Kobo
+wifi = 8      # RTL8189, driver 8189fs

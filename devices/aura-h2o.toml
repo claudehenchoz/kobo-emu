@@ -1,0 +1,30 @@
+name = "Kobo Aura H2O"
+codename = "dahlia"
+id = 370
+serial = "N2500000000000"
+kernel_version = "2.6.35.3"
+
+[panel]
+width = 1080
+height = 1440
+dpi = 265
+rotations = [1, 0, 3, 2]
+boot_rotation = 0
+inverted_rotations = "all"
+
+[touch]
+protocol = "phoenix"
+mirror_x = true
+
+[hardware]
+ram_mib = 512
+cpus = 1
+battery = "mc13892_bat"
+mixer = "none"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 41      # E606G0
+cpu = 2       # mx50
+customer = 9  # Kobo
+wifi = 7      # WC121A2, driver dhd

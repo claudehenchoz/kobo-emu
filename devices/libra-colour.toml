@@ -1,0 +1,34 @@
+name = "Kobo Libra Colour"
+codename = "monza"
+id = 390
+serial = "N4280000000000"
+kernel_version = "4.9.77"
+has_firmware_6 = true
+
+[panel]
+width = 1264
+height = 1680
+dpi = 300
+rotations = [1, 0, 3, 2]
+boot_rotation = 0
+
+[touch]
+protocol = "slots"
+pen = true
+mirror_x = false
+mirror_y = true
+
+[hardware]
+soc = "mediatek"
+ram_mib = 1024
+cpus = 2
+battery = "bd71827_bat"
+mixer = "lm3630a_led"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 111     # E70T00
+cpu = 16      # mt8113t
+customer = 9  # Kobo
+wifi = 17     # MT8113T, driver wlan_drv_gen4m
+colour = true

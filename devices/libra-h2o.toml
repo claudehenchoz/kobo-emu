@@ -1,0 +1,29 @@
+name = "Kobo Libra H2O"
+codename = "storm"
+id = 384
+serial = "N8730000000000"
+kernel_version = "4.1.15"
+
+[panel]
+width = 1264
+height = 1680
+dpi = 300
+rotations = [0, 1, 2, 3]
+boot_rotation = 0
+
+[touch]
+protocol = "snow"
+mirror_x = true
+
+[hardware]
+ram_mib = 512
+cpus = 1
+battery = "mc13892_bat"
+mixer = "lm3630a_led"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 87      # E70K00
+cpu = 10      # mx6sll
+customer = 9  # Kobo
+wifi = 8      # RTL8189, driver 8189fs

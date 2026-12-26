@@ -1,0 +1,40 @@
+#!/bin/bash
+# Set up, boot, tap and put to sleep each model (default: all), four at a time.
+# Screenshots end up in build/test. Existing set-ups of these models are erased,
+# so confirm with --force.
+cd "$(dirname "$0")/.." || exit 1
+emu=host/target/debug/kobo-emu
+[ "$1" = --force ] || { echo "usage: $0 --force [MODEL...]"; exit 2; }
+shift
+export emu out=build/test
+mkdir -p $out
+
+check() {
+    d=$1; k="timeout 300 $emu -d $d"; log=$out/$d.log; t=$SECONDS; profile=devices/${d%-6}.toml
+    fail() { echo "FAIL $d: $1 ($log)"; [ -n "$pid" ] && kill "$pid"; exit 1; }
+    timeout 400 $emu setup --force "$d" > "$log" 2>&1 || fail "setup"
+    $emu run --headless --trace "$d" >> "$log" 2>&1 &
+    pid=$!
+    $k wait >> "$log" 2>&1 || fail "no home screen"
+    $k screenshot $out/$d-home.png >> "$log" 2>&1 || fail "screenshot"
+    w=$(awk "/^width/{print \$3}" $profile); h=$(awk "/^height/{print \$3}" $profile)
+    python3 tests/upright.py $out/$d-home.png || fail "screen is not upright"
+    dpi=$(awk '/^dpi/{print $3}' $profile)
+    # "My Books" in the bar at the bottom
+    $k tap $((w * 37 / 100)) $((h - 70 * dpi / 300)) || fail "tap"
+    sleep 4
+    $k screenshot $out/$d-books.png
+    cmp -s $out/$d-home.png $out/$d-books.png && fail "tap did nothing"
+    $k key power && $k wait --asleep --limit 90 >> "$log" 2>&1 || fail "no sleep"
+    $k screenshot $out/$d-sleep.png
+    $k key power; sleep 6
+    $k screenshot $out/$d-woken.png
+    cmp -s $out/$d-sleep.png $out/$d-woken.png && fail "did not wake up"
+    id=$($k exec 'kobo_config.sh 2>/dev/null; at="-s -p /dev/mmcblk0"; [ -e /dev/mmcblk0p6 ] && at="-S 1 -p /dev/mmcblk0p6"; for f in PCB CPU DisplayResolution Wifi; do ntx_hwconfig $at $f; done' 2>/dev/null | tr '\n' ' ')
+    $k poweroff >> "$log" 2>&1 || fail "power off"
+    wait "$pid" || fail "emulator exit status $?"
+    echo "ok   $d: $id($((SECONDS - t)) s)"
+}
+export -f check
+[ $# -gt 0 ] || set -- $($emu devices | awk '{print $1}')
+printf '%s\n' "$@" | xargs -P 4 -I{} bash -c 'check {}'

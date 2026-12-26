@@ -1,0 +1,30 @@
+name = "Kobo Sage"
+codename = "cadmus"
+id = 383
+serial = "N7780000000000"
+kernel_version = "4.9.56"
+
+[panel]
+width = 1440
+height = 1920
+dpi = 300
+rotations = [0, 1, 2, 3]
+boot_rotation = 1
+
+[touch]
+protocol = "slots"
+pen = true
+
+[hardware]
+soc = "allwinner"
+ram_mib = 1024
+cpus = 2
+battery = "battery"
+mixer = "aw99703-bl_FL1"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 98      # E80P00
+cpu = 14      # b300
+customer = 9  # Kobo
+wifi = 11     # RTL8821CS, driver 8821cs

@@ -1,0 +1,29 @@
+name = "Kobo Touch 2.0"
+codename = "pika"
+id = 372
+serial = "N5870000000000"
+kernel_version = "3.0.35+"
+
+[panel]
+width = 600
+height = 800
+dpi = 167
+rotations = [1, 2, 3, 0]
+boot_rotation = 2
+
+[touch]
+protocol = "phoenix"
+mirror_x = true
+
+[hardware]
+ram_mib = 256
+cpus = 1
+battery = "mc13892_bat"
+mixer = "off"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 46      # E60Q90
+cpu = 5       # mx6sl
+customer = 9  # Kobo
+wifi = 7      # WC121A2, driver dhd

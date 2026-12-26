@@ -1,0 +1,30 @@
+name = "Kobo Aura H2O Edition 2 (second revision)"
+codename = "snow"
+id = 378
+serial = "N8670000000000"
+kernel_version = "4.1.15"
+
+[panel]
+width = 1080
+height = 1440
+dpi = 265
+rotations = [3, 0, 1, 2]
+boot_rotation = 0
+inverted_rotations = "odd"
+
+[touch]
+protocol = "snow"
+mirror_x = true
+
+[hardware]
+ram_mib = 512
+cpus = 1
+battery = "mc13892_bat"
+mixer = "rgb"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 60      # E60QM0
+cpu = 10      # mx6sll
+customer = 9  # Kobo
+wifi = 8      # RTL8189, driver 8189fs

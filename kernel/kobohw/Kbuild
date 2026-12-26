@@ -1,0 +1,2 @@
+obj-m := kobohw.o
+kobohw-y := main.o sunxi.o

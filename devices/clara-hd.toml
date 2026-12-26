@@ -1,0 +1,29 @@
+name = "Kobo Clara HD"
+codename = "nova"
+id = 376
+serial = "N2490000000000"
+kernel_version = "4.1.15"
+
+[panel]
+width = 1072
+height = 1448
+dpi = 300
+rotations = [1, 2, 3, 0]
+boot_rotation = 2
+
+[touch]
+protocol = "snow"
+mirror_x = true
+
+[hardware]
+ram_mib = 512
+cpus = 1
+battery = "mc13892_bat"
+mixer = "lm3630a_led"
+
+# Values are indices into the tables inside ntx_hwconfig
+[hwconfig]
+pcb = 74      # E60K00
+cpu = 10      # mx6sll
+customer = 9  # Kobo
+wifi = 8      # RTL8189, driver 8189fs

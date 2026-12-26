@@ -796,7 +796,7 @@ static bool sleeping;
 static int khw_pm_begin(suspend_state_t state)
 {
 	sleeping = true;
-	WRITE_ONCE(hdr->suspended, state_extended ? 2 : 1);
+	WRITE_ONCE(hdr->suspended, 1);
 	smp_mb(); /* pairs with the host setting stay_awake, then reading suspended */
 	if (!READ_ONCE(hdr->stay_awake))
 		return 0;
@@ -835,6 +835,8 @@ static int khw_pm_enter(suspend_state_t state)
 {
 	u32 plugged = READ_ONCE(hdr->usb_plugged);
 
+	if (state_extended)
+		WRITE_ONCE(hdr->suspended, 2);
 	while (!input_pending() && !READ_ONCE(hdr->stay_awake) &&
 	       READ_ONCE(hdr->usb_plugged) == plugged)
 		nap();
@@ -863,10 +865,12 @@ static int poll_fn(void *unused)
 
 		/*
 		 * On the way into sleep nobody reads events any more. They
-		 * stay in the queue and, like a command, end the attempt.
+		 * stay in the queue and end the sleep as soon as it begins:
+		 * Nickel ignores a button after a sleep that failed. Commands
+		 * cannot wait for that.
 		 */
 		if (READ_ONCE(suspending)) {
-			if (input_pending() || READ_ONCE(hdr->stay_awake))
+			if (READ_ONCE(hdr->stay_awake))
 				pm_system_wakeup();
 			usleep_range(5000, 8000);
 			continue;

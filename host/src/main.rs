@@ -311,11 +311,11 @@ fn setup(paths: &Paths, device: &Device, force: bool, firmware: Option<PathBuf>)
     tools::check(paths)?;
     build_disk(paths, device, force, firmware.clone())?;
     println!("First boot, to create the local account");
-    if let Err(e) = first_boot(paths, device) {
+    if let Err(e) = first_boot(paths) {
         // Seen once on firmware 6: the guest stopped answering.
         eprintln!("The first boot failed ({e:#}), trying again");
         build_disk(paths, device, true, firmware)?;
-        first_boot(paths, device)?;
+        first_boot(paths)?;
     }
     session::save_factory(paths)?;
     Ok(fs::remove_file(unfinished(paths))?)
@@ -336,7 +336,7 @@ const DATABASE: &str = "/mnt/onboard/.kobo/KoboReader.sqlite";
 
 /// Nickel creates its database on the first start. Adding a user to it skips
 /// the sign-in, which needs Kobo's servers and a real serial number.
-fn first_boot(paths: &Paths, device: &Device) -> Result<()> {
+fn first_boot(paths: &Paths) -> Result<()> {
     let _ = fs::remove_file(paths.shm());
     let log_file = paths.state.join("first-boot.log");
     let log = File::create(&log_file)?;
@@ -353,7 +353,7 @@ fn first_boot(paths: &Paths, device: &Device) -> Result<()> {
         }
         Ok(())
     });
-    let result = started.and_then(|()| add_account(paths, device));
+    let result = started.and_then(|()| add_account(paths));
     let stopped = result.is_ok() && poweroff(paths).is_ok();
     if !stopped {
         let _ = child.kill();
@@ -402,9 +402,8 @@ fn wifi(paths: &Paths, device: &Device, state: Switch) -> Result<()> {
     Ok(())
 }
 
-fn add_account(paths: &Paths, device: &Device) -> Result<()> {
+fn add_account(paths: &Paths) -> Result<()> {
     guest(paths, "killall sickel nickel; sleep 1; sync")?;
-    set_network(paths, device, Switch::On)?;
     let local = paths.state.join("KoboReader.sqlite");
     let wal = paths.state.join("KoboReader.sqlite-wal");
     pull(paths, DATABASE, &local)?;

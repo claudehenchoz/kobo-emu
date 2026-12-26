@@ -71,7 +71,8 @@ the state after setup. `run` is like `start`, but stays in the foreground. `setu
 only prepares a model. Devices are separate for each value of `KOBO_EMU_SET`.
 
 Books copied with `push` appear after a USB session or a library rescan, like
-on the device. The Wi-Fi icon joins the network "Kobo Emulator".
+on the device. For Wi-Fi, use `wifi on`, or tap its
+icon and choose "Kobo Emulator".
 
 ## What is real and what is not
 

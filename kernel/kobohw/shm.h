@@ -32,7 +32,7 @@ struct kobohw_hdr {
 	__u32 host_alive;	/* host bumps it; unchanged means no host */
 	__u32 bat_capacity, bat_status, usb_plugged;
 	__u32 unused;
-	__u32 suspended;	/* guest -> host: 1 a nap of Nickel, 2 real sleep */
+	__u32 suspended;	/* guest -> host: 1 on the way or a nap of Nickel, 2 asleep */
 	__u32 stay_awake;	/* host -> guest: a command is running */
 	__u32 usb_exported;	/* guest -> host: user storage is the host's */
 	__u32 splash;		/* guest sets, host clears: Nickel has not drawn its first page yet */

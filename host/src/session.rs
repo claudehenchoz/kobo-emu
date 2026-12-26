@@ -16,6 +16,8 @@ use crate::shm::{Hdr, Shm};
 use crate::paths::Paths;
 use crate::{guest, is_running, lock_device, start_qemu, try_lock, unlock, Qemu};
 
+/// In the flags of a screen update, see kernel/kobohw/shm.h.
+const FLAG_NICKEL: u32 = 0x20000000;
 /// Asks the running emulator to restore a snapshot or the freshly set-up state.
 const REQUEST: &str = "restore";
 /// Snapshot of the disk right after setup; not a valid name for users.
@@ -34,6 +36,8 @@ pub struct Session<'a> {
     shown: MmapMut,
     qemu: Qemu,
     agent_lock: File,
+    /// The last picture before Nickel drew. Its first refresh can still show it.
+    boot: Vec<u8>,
     start: Instant,
     checked: Instant,
     _lock: File,
@@ -71,6 +75,7 @@ impl<'a> Session<'a> {
             shown,
             qemu,
             agent_lock: File::create(paths.run.join("agent.lock"))?,
+            boot: vec![],
             start: Instant::now(),
             checked: Instant::now(),
             _lock: lock,
@@ -106,6 +111,13 @@ impl<'a> Session<'a> {
         }
         while let Some(update) = self.shm.next_update() {
             self.panel.apply(&self.shm, &update);
+            if self.shm.get(Hdr::Splash) != 0 {
+                if update.flags & FLAG_NICKEL == 0 {
+                    self.boot.clone_from(&self.panel.pixels);
+                } else if self.panel.pixels != self.boot {
+                    self.shm.set(Hdr::Splash, 0);
+                }
+            }
             self.shm.finish_update();
             state.changed = true;
             if update.mode == 1 {

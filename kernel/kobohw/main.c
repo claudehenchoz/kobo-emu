@@ -129,6 +129,8 @@ static void queue_update(struct kobohw_upd *u)
 {
 	u32 seq;
 
+	if (!strcmp(current->group_leader->comm, "nickel"))
+		u->flags |= KOBOHW_FLAG_NICKEL;
 	mutex_lock(&upd_lock);
 	seq = hdr->upd_head;
 	if (seq - READ_ONCE(hdr->upd_tail) >= KOBOHW_UPD_SLOTS) {
@@ -144,8 +146,6 @@ static void queue_update(struct kobohw_upd *u)
 	last_marker_seq = seq + 1;
 	smp_wmb();
 	WRITE_ONCE(hdr->upd_head, seq + 1);
-	if (hdr->splash && !strcmp(current->group_leader->comm, "nickel"))
-		hdr->splash = 0;
 	mutex_unlock(&upd_lock);
 }
 
@@ -784,7 +784,9 @@ static int khw_pm_valid(suspend_state_t state)
 	return state == PM_SUSPEND_MEM || state == PM_SUSPEND_STANDBY;
 }
 
-static u32 pm_wake;
+/* From the decision to sleep until everything runs again */
+static bool suspending;
+/* The part of it in which processor cores are turned off */
 static bool sleeping;
 
 /*
@@ -794,14 +796,31 @@ static bool sleeping;
 static int khw_pm_begin(suspend_state_t state)
 {
 	sleeping = true;
-	pm_wake = READ_ONCE(hdr->wake);
-	WRITE_ONCE(hdr->suspended, state);
+	WRITE_ONCE(hdr->suspended, state_extended ? 2 : 1);
 	smp_mb(); /* pairs with the host setting stay_awake, then reading suspended */
 	if (!READ_ONCE(hdr->stay_awake))
 		return 0;
 	WRITE_ONCE(hdr->suspended, 0);
 	return -EBUSY;
 }
+
+/*
+ * Refuses to sleep during a command before all processes are frozen, which can
+ * take long. Firmware 6 tries again and again.
+ */
+static int khw_pm_notify(struct notifier_block *nb, unsigned long event, void *data)
+{
+	if (event == PM_SUSPEND_PREPARE) {
+		if (READ_ONCE(hdr->stay_awake))
+			return NOTIFY_BAD;
+		WRITE_ONCE(suspending, true);
+	} else if (event == PM_POST_SUSPEND) {
+		WRITE_ONCE(suspending, false);
+	}
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block khw_pm_nb = { .notifier_call = khw_pm_notify };
 
 /*
  * Firmware 6 turns processor cores off to save power, which would only make
@@ -817,7 +836,7 @@ static int khw_pm_enter(suspend_state_t state)
 	u32 plugged = READ_ONCE(hdr->usb_plugged);
 
 	while (!input_pending() && !READ_ONCE(hdr->stay_awake) &&
-	       READ_ONCE(hdr->usb_plugged) == plugged && READ_ONCE(hdr->wake) == pm_wake)
+	       READ_ONCE(hdr->usb_plugged) == plugged)
 		nap();
 	return 0;
 }
@@ -842,6 +861,16 @@ static int poll_fn(void *unused)
 	while (!kthread_should_stop()) {
 		u32 tail = hdr->inp_tail;
 
+		/*
+		 * On the way into sleep nobody reads events any more. They
+		 * stay in the queue and, like a command, end the attempt.
+		 */
+		if (READ_ONCE(suspending)) {
+			if (input_pending() || READ_ONCE(hdr->stay_awake))
+				pm_system_wakeup();
+			usleep_range(5000, 8000);
+			continue;
+		}
 		while (tail != READ_ONCE(hdr->inp_head)) {
 			struct kobohw_inp *e = shm + KOBOHW_OFF_INP;
 
@@ -910,6 +939,9 @@ static int khw_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	if (ret < 0)
 		return ret;
 	suspend_set_ops(&khw_pm_ops);
+	ret = register_pm_notifier(&khw_pm_nb);
+	if (ret)
+		return ret;
 	poller = kthread_run(poll_fn, NULL, "kobohw");
 	smp_wmb();
 	hdr->splash = 1;

@@ -70,7 +70,7 @@ pub fn start(paths: &Paths, device: &Device, trace: bool, window: bool, snapshot
 pub fn status(paths: &Paths, device: &Device, as_json: bool) -> Result<()> {
     let state = if is_running(paths) {
         match Shm::open(&paths.shm()) {
-            Ok(shm) if shm.get(Hdr::Suspended) != 0 => "asleep",
+            Ok(shm) if shm.asleep() => "asleep",
             Ok(shm) if shm.ready() && shm.get(Hdr::Splash) == 0 => "running",
             _ => "starting",
         }

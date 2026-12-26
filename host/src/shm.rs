@@ -26,7 +26,6 @@ pub enum Hdr {
     InpTail = 12,
     BatCapacity = 18,
     UsbPlugged = 20,
-    Wake = 21,
     Suspended = 22,
     StayAwake = 23,
     Splash = 25,
@@ -121,6 +120,12 @@ impl Shm {
     pub fn clear_header(&self) {
         // SAFETY: the first page is inside the mapping.
         unsafe { std::ptr::write_bytes(self.map.as_mut_ptr(), 0, OFF_UPD) };
+    }
+
+    /// Really asleep, not only napping until the next touch. Snapshots from
+    /// before 0.1.0 have 3 here for both.
+    pub fn asleep(&self) -> bool {
+        self.get(Hdr::Suspended) >= 2
     }
 
     pub fn ready(&self) -> bool {

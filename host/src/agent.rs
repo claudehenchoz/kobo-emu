@@ -22,12 +22,29 @@ pub struct Agent {
     stream: UnixStream,
     /// Tells our replies from those to an earlier client that gave up.
     request: u32,
+    _awake: Awake,
+}
+
+/// Keeps the device from sleeping.
+pub struct Awake {
     shm: Shm,
-    /// Held so that only one command talks to the agent at a time.
+    /// Held so that only one command talks to the agent at a time, and while
+    /// the device must stay awake.
     _lock: File,
 }
 
-impl Drop for Agent {
+impl Awake {
+    pub fn hold(dir: &Path) -> Result<Awake> {
+        let lock = File::create(dir.join("agent.lock"))?;
+        // SAFETY: plain flock on a descriptor we own.
+        unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) };
+        let awake = Awake { shm: Shm::open(&dir.join("shm"))?, _lock: lock };
+        awake.shm.hold_awake()?;
+        Ok(awake)
+    }
+}
+
+impl Drop for Awake {
     fn drop(&mut self) {
         self.shm.set(Hdr::StayAwake, 0);
     }
@@ -35,14 +52,10 @@ impl Drop for Agent {
 
 impl Agent {
     pub fn connect(dir: &Path) -> Result<Agent> {
-        let lock = File::create(dir.join("agent.lock"))?;
-        // SAFETY: plain flock on a descriptor we own.
-        unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) };
-        let shm = Shm::open(&dir.join("shm"))?;
-        shm.hold_awake()?;
+        let awake = Awake::hold(dir)?;
         let stream = UnixStream::connect(dir.join("agent.sock")).context("the emulator is not running")?;
         let request = SystemTime::now().duration_since(UNIX_EPOCH)?.subsec_nanos() ^ std::process::id();
-        let mut agent = Agent { stream, request, shm, _lock: lock };
+        let mut agent = Agent { stream, request, _awake: awake };
         // Only does something if an abandoned command still runs.
         agent.send(KILL, &[])?;
         Ok(agent)

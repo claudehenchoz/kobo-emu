@@ -109,8 +109,8 @@ same state, so `measure -n 10 key next` turns ten pages.
 
 | To test | |
 |---|---|
-| Network | `wifi on` joins the emulated network and keeps it on (restarts). The device then reaches the internet and, at 10.0.2.2, servers on this PC. `wifi off` is a device without a known network. By default the network is known but off, and a tap on Nickel's Wi-Fi icon joins it. |
-| Sleep | `key power`, `wait --asleep`, then `key power` to wake it. `key cover` closes the sleep cover. Any `exec`, `push` or `pull` wakes the kernel for as long as it runs. |
+| Network | `wifi on` joins the emulated network and keeps it on (restarts). The device then reaches the internet and, at 10.0.2.2, servers on this PC. `wifi off` is a device without a known network. After setup the network is known: some models join it by themselves, others after a tap on Nickel's Wi-Fi icon. |
+| Sleep | `key power`, `wait --asleep`, then `key power` to wake it. Going to sleep takes about 25 s, as Nickel turns Wi-Fi off first. `key cover` closes the sleep cover. Any `exec`, `push` or `pull` wakes the kernel for as long as it runs. |
 | USB | `usb computer`, tap Connect on the screen, `usb unplug`; or `usb charger` |
 | Books | `push book.epub /mnt/onboard/`, then `usb computer`, Connect, `usb unplug`: Nickel looks for new books after that |
 | System log | `logs`, or `logs -f` to follow |

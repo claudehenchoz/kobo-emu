@@ -31,11 +31,11 @@ struct kobohw_hdr {
 	/* host -> guest state */
 	__u32 host_alive;	/* host bumps it; unchanged means no host */
 	__u32 bat_capacity, bat_status, usb_plugged;
-	__u32 wake;		/* host bumps it to end a suspend */
-	__u32 suspended;	/* guest -> host */
+	__u32 unused;
+	__u32 suspended;	/* guest -> host: 1 a nap of Nickel, 2 real sleep */
 	__u32 stay_awake;	/* host -> guest: a command is running */
 	__u32 usb_exported;	/* guest -> host: user storage is the host's */
-	__u32 splash;		/* guest -> host: Nickel has not drawn yet */
+	__u32 splash;		/* guest sets, host clears: Nickel has not drawn its first page yet */
 };
 
 struct kobohw_upd {
@@ -53,5 +53,6 @@ struct kobohw_inp {
 #define KOBOHW_FLAG_NO_CFA	0x80000000u
 /* `dither` holds the offset of the picture in the framebuffer memory */
 #define KOBOHW_FLAG_OFFSET	0x40000000u
+#define KOBOHW_FLAG_NICKEL	0x20000000u	/* drawn by Nickel */
 
 #endif

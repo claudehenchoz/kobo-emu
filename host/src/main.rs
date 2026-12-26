@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 
-use agent::Agent;
+use agent::{Agent, Awake};
 use device::{Device, Protocol};
 use paths::Paths;
 use session::Session;
@@ -428,7 +428,7 @@ fn add_account(paths: &Paths, device: &Device) -> Result<()> {
 fn wait_for_sleep(paths: &Paths, limit: Duration) -> Result<()> {
     let shm = Shm::open(&paths.shm())?;
     let deadline = Instant::now() + limit;
-    while shm.get(Hdr::Suspended) == 0 {
+    while !shm.asleep() {
         if Instant::now() > deadline {
             bail!("the device did not go to sleep");
         }
@@ -450,7 +450,7 @@ fn wait_for_nickel_while(paths: &Paths, limit: Duration, check: &mut dyn FnMut()
     loop {
         let up = Shm::open(&paths.shm()).is_ok_and(|shm| shm.ready())
             && Agent::connect(&paths.run)
-                .and_then(|mut agent| agent.run(ready, &mut io::empty(), &mut io::sink(), Duration::from_secs(4)))
+                .and_then(|mut agent| agent.run(ready, &mut io::empty(), &mut io::sink(), Duration::from_secs(15)))
                 .is_ok_and(|status| status == 0);
         if up {
             return wait_for_page(paths);
@@ -467,7 +467,7 @@ fn wait_for_nickel_while(paths: &Paths, limit: Duration, check: &mut dyn FnMut()
 fn wait_for_page(paths: &Paths) -> Result<()> {
     let shm = Shm::open(&paths.shm())?;
     let (mut last, mut since) = (shm.get(Hdr::UpdHead), Instant::now());
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let deadline = Instant::now() + Duration::from_secs(240);
     while Instant::now() < deadline {
         sleep(Duration::from_millis(50));
         // Firmware 6 starts with a black screen while it loads.
@@ -583,7 +583,9 @@ fn start_qemu(paths: &Paths, device: &Device, trace: bool, state: Option<&Path>)
         .args(["-qmp", &format!("unix:{},server=on,wait=off", arg(&paths.run.join("qmp.sock")))])
         .args(["-object", &format!("memory-backend-file,id=shm,share=on,size={},mem-path={}", shm::SIZE, arg(&paths.shm()))])
         .args(["-device", "ivshmem-plain,memdev=shm,master=on"])
-        .args(["-drive", &format!("if=none,id=disk,format=raw,discard=unmap,file={}", arg(&paths.disk()))])
+        // Without "unsafe", each sync in the guest waits until this computer has
+        // written the whole image, often seconds. Only its own crash could do harm.
+        .args(["-drive", &format!("if=none,id=disk,format=raw,cache=unsafe,discard=unmap,file={}", arg(&paths.disk()))])
         .args(["-device", "virtio-blk-pci,drive=disk"])
         .args(["-chardev", &format!("socket,id=agent,server=on,wait=off,path={}", arg(&paths.run.join("agent.sock")))])
         .args(["-device", "virtio-serial-pci", "-device", "virtserialport,chardev=agent,name=kobo-emu.agent"])
@@ -724,9 +726,16 @@ fn usb(paths: &Paths, device: &Device, what: &str) -> Result<()> {
 }
 
 fn reboot(paths: &Paths) -> Result<()> {
-    guest(paths, "sync; (sleep 1; reboot) > /dev/null 2>&1 &")?;
+    guest(paths, "sync; (sleep 2; reboot) > /dev/null 2>&1 &")?;
+    let shm = Shm::open(&paths.shm())?;
     // The driver sets it again when the new kernel loads it.
-    Shm::open(&paths.shm())?.set(Hdr::Magic, 0);
+    shm.set(Hdr::Magic, 0);
+    let awake = Awake::hold(&paths.run);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !shm.ready() && Instant::now() < deadline {
+        sleep(Duration::from_millis(100));
+    }
+    drop(awake);
     wait_for_nickel(paths, START_LIMIT)
 }
 
@@ -766,22 +775,27 @@ fn kill(paths: &Paths) -> Result<()> {
     // SAFETY: plain system call. The process holds the lock, so it is ours, and
     // QEMU ends with it.
     unsafe { libc::kill(pid, libc::SIGTERM) };
-    wait_until_off(paths, || ())
+    wait_until_off(paths)
 }
 
 fn poweroff(paths: &Paths) -> Result<()> {
-    let shm = Shm::open(&paths.shm())?;
-    guest(paths, "sync; (sleep 1; poweroff) > /dev/null 2>&1 &")?;
-    wait_until_off(paths, || shm.set(Hdr::Wake, shm.get(Hdr::Wake).wrapping_add(1)))
+    if !is_running(paths) {
+        bail!("the emulator is not running");
+    }
+    let sent = guest(paths, "sync; (sleep 1; poweroff) > /dev/null 2>&1 &");
+    // On a busy computer it may be off before its answer gets here.
+    // Firmware 6 would even go to sleep while it shuts down.
+    let _awake = Awake::hold(&paths.run);
+    let off = wait_until_off(paths);
+    if off.is_err() { sent.and(off) } else { off }
 }
 
-fn wait_until_off(paths: &Paths, nudge: impl Fn()) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(40);
+fn wait_until_off(paths: &Paths) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(90);
     while is_running(paths) {
         if Instant::now() > deadline {
             bail!("the device did not shut down");
         }
-        nudge();
         sleep(Duration::from_millis(200));
     }
     Ok(())

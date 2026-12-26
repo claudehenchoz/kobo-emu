@@ -1,0 +1,49 @@
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -213,6 +213,30 @@
+     return qht_lookup_custom(&tb_ctx.htable, &desc, h, tb_lookup_cmp);
+ }
+ 
++/*
++ * Out of line and with scalar arguments, so that the compiler has no reason
++ * to assemble a TCGTBCPUState in memory on the fast path of tb_lookup().
++ * Reading that back with one wide load right after narrow stores stalls the
++ * host's store forwarding, on every indirect guest branch.
++ */
++static TranslationBlock * __attribute__((noinline))
++tb_lookup_slow(CPUState *cpu, vaddr pc, uint32_t flags, uint32_t cflags,
++               uint64_t cs_base, uint32_t hash)
++{
++    TCGTBCPUState s = {
++        .pc = pc, .flags = flags, .cflags = cflags, .cs_base = cs_base,
++    };
++    TranslationBlock *tb = tb_htable_lookup(cpu, s);
++
++    if (tb) {
++        CPUJumpCache *jc = cpu->tb_jmp_cache;
++
++        jc->array[hash].pc = pc;
++        qatomic_set(&jc->array[hash].tb, tb);
++    }
++    return tb;
++}
++
+ /**
+  * tb_lookup:
+  * @cpu: CPU that will execute the returned translation block
+@@ -248,14 +272,11 @@
+         goto hit;
+     }
+ 
+-    tb = tb_htable_lookup(cpu, s);
++    tb = tb_lookup_slow(cpu, s.pc, s.flags, s.cflags, s.cs_base, hash);
+     if (tb == NULL) {
+         return NULL;
+     }
+ 
+-    jc->array[hash].pc = s.pc;
+-    qatomic_set(&jc->array[hash].tb, tb);
+-
+ hit:
+     /*
+      * As long as tb is not NULL, the contents are consistent.  Therefore,

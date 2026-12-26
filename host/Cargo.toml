@@ -27,3 +27,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [profile.dev]
 opt-level = 1
+
+# Draws the window
+[profile.dev.package.kobo-emu]
+opt-level = 3

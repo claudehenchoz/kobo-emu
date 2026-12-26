@@ -1,12 +1,10 @@
 #!/bin/bash
 # Set up, boot, tap and put to sleep each model (default: all), four at a time.
-# Screenshots end up in build/test. Existing set-ups of these models are erased,
-# so confirm with --force.
+# Screenshots end up in build/test. The devices are separate from the usual ones,
+# in build/devices-test, and deleted when they pass.
 cd "$(dirname "$0")/.." || exit 1
 emu=host/target/debug/kobo-emu
-[ "$1" = --force ] || { echo "usage: $0 --force [MODEL...]"; exit 2; }
-shift
-export emu out=build/test
+export KOBO_EMU_SET=test emu out=build/test
 mkdir -p $out
 
 check() {
@@ -33,6 +31,7 @@ check() {
     id=$($k exec 'kobo_config.sh 2>/dev/null; at="-s -p /dev/mmcblk0"; [ -e /dev/mmcblk0p6 ] && at="-S 1 -p /dev/mmcblk0p6"; for f in PCB CPU DisplayResolution Wifi; do ntx_hwconfig $at $f; done' 2>/dev/null | tr '\n' ' ')
     $k poweroff >> "$log" 2>&1 || fail "power off"
     wait "$pid" || fail "emulator exit status $?"
+    rm -r "build/devices-test/${d:?}"
     echo "ok   $d: $id($((SECONDS - t)) s)"
 }
 export -f check

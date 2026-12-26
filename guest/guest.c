@@ -9,6 +9,7 @@
  */
 #include "nolibc.h"
 #include <linux/netlink.h>
+#include "division.h"
 
 /* What nolibc does not have. */
 #define AF_NETLINK 16
@@ -220,6 +221,32 @@ static void setup_link(void)
 	close(fd);
 }
 
+/* Changes the file itself, once; a firmware update brings the original back. */
+static void fast_division(const char *path)
+{
+	static unsigned int lib[65536];
+	int fd = open(path, O_RDWR), n = 0, got;
+	unsigned int d, i;
+
+	if (fd < 0)
+		return;
+	while (n < (int)sizeof(lib) && (got = read(fd, (char *)lib + n, sizeof(lib) - n)) > 0)
+		n += got;
+	for (d = 0; d < sizeof(divisions) / sizeof(*divisions); d++) {
+		const struct division *f = &divisions[d];
+		int len = f->len * 4;
+
+		for (i = 0; i + 8 <= n / 4u; i++)
+			if (!memcmp(&lib[i], f->old, sizeof(f->old)))
+				break;
+		if (i + 8 > n / 4u)
+			continue;
+		if (lseek(fd, (i + f->at) * 4, SEEK_SET) < 0 || write(fd, f->new, len) != len)
+			say("cannot patch ", f->name);
+	}
+	close(fd);
+}
+
 static int do_init(void)
 {
 	char params[512], root[32], *argv[] = { "/sbin/init", 0 };
@@ -265,6 +292,7 @@ static int do_init(void)
 	chroot(".");
 	chdir("/");
 	reset_boot_counter();
+	fast_division("/lib/libgcc_s.so.1");
 	spawn_agent();
 	end_splash();
 	say("starting Kobo init", 0);

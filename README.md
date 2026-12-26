@@ -14,6 +14,11 @@ Linux 6.12.123 source unpacked in `build/src/linux-6.12.123`.
     kernel/build.sh && guest/build.sh && cargo build --manifest-path host/Cargo.toml
     alias kobo-emu=$PWD/host/target/debug/kobo-emu
 
+Optional, for faster page turns: `qemu/build.sh` downloads QEMU 11.2.0 and builds
+it for your processor, with a small patch. It needs ninja and the headers of glib
+and libslirp, and takes a few minutes. `kobo-emu` uses the result in `build/qemu`
+if it is there. Run it again if an update of your system breaks it.
+
 ## Use
 
     kobo-emu setup                  # download firmware, build storage, first boot
@@ -64,6 +69,9 @@ on the device. For Wi-Fi, turn it on in Nickel and choose "Kobo Emulator".
   screen reader is given a silent voice, because loading the real ones doubles
   that time and there is no sound. The count of failed starts is cleared at
   each start, and the second processor core stays on.
+- Kobo's libgcc divides in software. On firmware 4.x the emulator changes four
+  functions in `/lib/libgcc_s.so.1` to use the processor's divide instruction
+  (`guest/division.h`). Results are the same, and drawing is much faster.
 - The window flashes the parts that get a full refresh, and other refreshes
   leave a faint ghost of the old picture. How strong is a guess.
 - The pen writes in PDFs and KEPUBs. New notebooks do not work: Kobo delivers

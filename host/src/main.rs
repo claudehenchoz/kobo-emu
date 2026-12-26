@@ -162,9 +162,11 @@ struct Paths {
 impl Paths {
     fn new(device: &str) -> Result<Paths> {
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_owned();
-        let state = repo.join("build/devices").join(device);
+        // A second set of devices, so that tests leave the usual ones alone.
+        let set = std::env::var("KOBO_EMU_SET").map_or_else(|_| String::new(), |set| format!("-{set}"));
+        let state = repo.join(format!("build/devices{set}")).join(device);
         let runtime = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
-        let run = runtime.join("kobo-emu").join(device);
+        let run = runtime.join(format!("kobo-emu{set}")).join(device);
         fs::create_dir_all(&state)?;
         fs::create_dir_all(&run)?;
         Ok(Paths { name: device.to_owned(), repo, state, run })
@@ -429,7 +431,9 @@ fn start_qemu(paths: &Paths, device: &Device, trace: bool, state: Option<&Path>)
     if trace {
         append += ",trace:1";
     }
-    let mut command = Command::new("qemu-system-arm");
+    // qemu/build.sh makes a faster one.
+    let own = build.join("qemu/qemu-system-arm");
+    let mut command = Command::new(if own.exists() { own.as_path() } else { Path::new("qemu-system-arm") });
     // SAFETY: prctl is async-signal-safe. QEMU must not outlive us, even if we
     // are killed.
     unsafe {

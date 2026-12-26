@@ -133,10 +133,27 @@ impl Shm {
         if !self.ready() || tail == self.get(Hdr::UpdHead) {
             return None;
         }
-        let slot = (tail % UPD_SLOTS) as usize * size_of::<Update>();
+        Some(self.update(tail))
+    }
+
+    /// Whether something larger than a clock or an icon was drawn since `last`,
+    /// which moves on to now.
+    pub fn redrawn(&self, last: &mut u32) -> bool {
+        let head = self.get(Hdr::UpdHead);
+        let count = head.wrapping_sub(*last);
+        *last = head;
+        (1..=count.min(UPD_SLOTS)).any(|i| {
+            let update = self.update(head.wrapping_sub(i));
+            u64::from(update.width) * u64::from(update.height) * 100 > u64::from(update.xres) * u64::from(update.yres)
+        })
+    }
+
+    /// The update with this number. Only the last 256 are there.
+    pub fn update(&self, number: u32) -> Update {
+        let slot = (number % UPD_SLOTS) as usize * size_of::<Update>();
         // SAFETY: the slot is inside the mapping; the guest filled it before
         // publishing upd_head.
-        Some(unsafe { self.map.as_ptr().add(OFF_UPD + slot).cast::<Update>().read_volatile() })
+        unsafe { self.map.as_ptr().add(OFF_UPD + slot).cast::<Update>().read_volatile() }
     }
 
     pub fn finish_update(&self) {

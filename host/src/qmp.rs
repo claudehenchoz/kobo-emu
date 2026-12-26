@@ -47,7 +47,7 @@ impl Qmp {
     /// Writes the complete machine state to a file. The machine must be stopped.
     pub fn save_state(&mut self, file: &Path) -> Result<()> {
         self.run("migrate-set-parameters", json!({ "max-bandwidth": 1u64 << 40 }))?;
-        self.run("migrate", json!({ "uri": format!("file:{}", file.display()) }))?;
+        self.run("migrate", json!({ "uri": format!("exec:cat > {}", crate::shell_quote(&file.display().to_string())) }))?;
         loop {
             let info = self.run("query-migrate", json!({}))?;
             match info["status"].as_str() {

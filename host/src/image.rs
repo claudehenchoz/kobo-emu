@@ -16,6 +16,7 @@ use fscommon::StreamSlice;
 use object::read::elf::{Dyn, FileHeader, ProgramHeader};
 
 use crate::device::{Device, Soc};
+use crate::paths::tool;
 
 const MIB: u64 = 1 << 20;
 const SECTOR: u64 = 512;
@@ -129,8 +130,13 @@ fn build_in(inputs: &Inputs, disk: &Path, work: &Path) -> Result<()> {
     } else {
         let tar = work.join("rootfs.tar");
         write_rootfs_tar(inputs, &tar)?;
-        mke2fs(&image, size, layout.partitions[layout.root - 1].1, Some(&tar))?;
+        let root = work.join("rootfs");
+        let owners = unpack_tar(&tar, &root)?;
         fs::remove_file(&tar)?;
+        mke2fs(&image, size, layout.partitions[layout.root - 1].1, Some(&root))?;
+        debugfs(&image, &owners)?;
+        let stat = debugfs(&image, "stat /sbin/kobo-guest\n")?;
+        ensure!(stat.contains("Mode:  0755") && stat.contains("User:     0 "), "could not set the owners in the image: {stat}");
     }
     copy_sparse(&image, &mut out, start)?;
     fs::remove_file(&image)?;
@@ -212,30 +218,73 @@ fn write_gpt(out: &mut File, partitions: &[Partition]) -> Result<()> {
     Ok(())
 }
 
-fn mke2fs(image: &Path, size: u64, label: &str, contents: Option<&Path>) -> Result<()> {
-    let mut cmd = Command::new("mke2fs");
-    // The oldest firmware tools and kernels know nothing of newer features.
-    cmd.args(["-q", "-F", "-t", "ext4", "-O", "^metadata_csum,^64bit,^orphan_file", "-L", label]);
-    if let Some(tar) = contents {
-        cmd.arg("-d").arg(tar);
+/// Unpacks an archive as a normal user, and returns the debugfs commands that
+/// give the files in the image their real owners and modes. (Only the newest
+/// mke2fs reads archives itself.)
+fn unpack_tar(tar: &Path, dir: &Path) -> Result<String> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(dir)?;
+    // Packages have some paths twice; the last one counts.
+    let mut files = BTreeMap::from([(String::new(), (0, 0, Some(0o040755)))]);
+    for entry in tar::Archive::new(File::open(tar)?).entries()? {
+        let mut entry = entry?;
+        let path = entry.path()?.into_owned();
+        let kind = entry.header().entry_type();
+        ensure!(entry.unpack_in(dir)?, "unexpected path {} in the firmware", path.display());
+        let name = path.to_str().filter(|name| !name.contains(['"', '\n'])).context("odd file name in the firmware")?;
+        let name = name.trim_end_matches('/');
+        let (uid, gid) = (entry.header().uid()?, entry.header().gid()?);
+        if kind.is_symlink() || kind.is_hard_link() {
+            files.insert(name.to_owned(), (uid, gid, None));
+            continue;
+        }
+        let mode = entry.header().mode()? & 0o7777 | if kind.is_dir() { 0o040000 } else { 0o100000 };
+        files.insert(name.to_owned(), (uid, gid, Some(mode)));
+        // mke2fs must be able to read it, and we to delete it.
+        let file = dir.join(&path);
+        fs::set_permissions(&file, fs::Permissions::from_mode(if kind.is_dir() { 0o755 } else { 0o644 }))?;
     }
-    let output = cmd
-        .arg(image)
-        .arg(format!("{}M", size / MIB))
-        .output()
-        .context("cannot run mke2fs (package e2fsprogs)")?;
+    let mut script = String::new();
+    for (name, (uid, gid, mode)) in files {
+        script += &format!("set_inode_field \"/{name}\" uid {uid}\nset_inode_field \"/{name}\" gid {gid}\n");
+        if let Some(mode) = mode {
+            script += &format!("set_inode_field \"/{name}\" mode 0{mode:o}\n");
+        }
+    }
+    Ok(script)
+}
+
+fn mke2fs(image: &Path, size: u64, label: &str, contents: Option<&Path>) -> Result<()> {
+    let run = |features: &str| {
+        let mut cmd = Command::new(tool("mke2fs"));
+        cmd.args(["-q", "-F", "-t", "ext4", "-O", features, "-L", label]);
+        if let Some(dir) = contents {
+            cmd.arg("-d").arg(dir);
+        }
+        cmd.arg(image).arg(format!("{}M", size / MIB)).output().context("cannot run mke2fs (package e2fsprogs)")
+    };
+    // The oldest firmware tools and kernels know nothing of newer features.
+    let mut output = run("^metadata_csum,^64bit,^orphan_file")?;
+    if !output.status.success() {
+        // Before e2fsprogs 1.47 it does not know the last one either.
+        output = run("^metadata_csum,^64bit")?;
+    }
     ensure!(output.status.success(), "mke2fs failed: {}", String::from_utf8_lossy(&output.stderr));
     Ok(())
 }
 
 fn copy_sparse(from: &Path, to: &mut File, offset: u64) -> Result<()> {
-    let mut from = File::open(from)?;
-    let mut buf = vec![0u8; MIB as usize];
+    write_sparse(&mut File::open(from)?, to, offset).map(drop)
+}
+
+/// Skips empty blocks and returns the position after the last one.
+fn write_sparse(from: &mut dyn Read, to: &mut File, offset: u64) -> Result<u64> {
+    let mut buf = vec![0u8; 64 << 10];
     let mut pos = offset;
     loop {
         let n = from.read(&mut buf)?;
         if n == 0 {
-            return Ok(());
+            return Ok(pos);
         }
         if buf[..n].iter().any(|b| *b != 0) {
             to.seek(SeekFrom::Start(pos))?;
@@ -278,14 +327,9 @@ fn unpack_rootfs(inputs: &Inputs, work: &Path, image: &Path) -> Result<()> {
         if entry.path()?.as_ref() != Path::new("rootfs.img") {
             continue;
         }
-        let mut zstd = Command::new("zstd")
-            .args(["-d", "-q", "-o"])
-            .arg(image)
-            .stdin(Stdio::piped())
-            .spawn()
-            .context("cannot run zstd (package zstd)")?;
-        io::copy(&mut entry, &mut zstd.stdin.take().unwrap())?;
-        ensure!(zstd.wait()?.success(), "cannot unpack rootfs.img");
+        let mut out = File::create(image)?;
+        let size = write_sparse(&mut zstd::Decoder::new(&mut entry)?, &mut out, 0).context("cannot unpack rootfs.img")?;
+        out.set_len(size)?;
         found = true;
         break;
     }
@@ -324,7 +368,7 @@ fn unpack_rootfs(inputs: &Inputs, work: &Path, image: &Path) -> Result<()> {
 
 /// Runs debugfs commands on an ext4 image. It never reports failure.
 fn debugfs(image: &Path, script: &str) -> Result<String> {
-    let mut child = Command::new("debugfs")
+    let mut child = Command::new(tool("debugfs"))
         .args(["-w", "-f", "-"])
         .arg(image)
         .stdin(Stdio::piped())
@@ -332,8 +376,14 @@ fn debugfs(image: &Path, script: &str) -> Result<String> {
         .stderr(Stdio::null())
         .spawn()
         .context("cannot run debugfs (package e2fsprogs)")?;
-    child.stdin.take().unwrap().write_all(script.as_bytes())?;
-    Ok(String::from_utf8_lossy(&child.wait_with_output()?.stdout).into_owned())
+    let mut stdin = child.stdin.take().unwrap();
+    // It repeats each command, and stops when nobody reads that.
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || stdin.write_all(script.as_bytes()));
+        let output = child.wait_with_output()?;
+        writer.join().expect("the writer does not panic")?;
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    })
 }
 
 /// Library directories where the dynamic linker looks for sonames.
@@ -431,6 +481,10 @@ fn write_rootfs_tar(inputs: &Inputs, tar: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Connecting there fails at once. The loopback interface is off, so 127.0.0.1
+/// would make Nickel try for a minute.
+const NOWHERE: &str = "255.255.255.255";
+
 /// Kobo's servers would update the firmware and see a made-up serial number.
 const BLOCKED: [&str; 24] = [
     "kobo.com", "www.kobo.com", "authorize.kobo.com", "storeapi.kobo.com", "static.kobo.com", "help.kobo.com",
@@ -444,7 +498,7 @@ const BLOCKED: [&str; 24] = [
 fn hosts() -> String {
     let mut text = String::from("127.0.0.1 localhost kobo\n# Blocked by kobo-emu:\n");
     for name in BLOCKED {
-        text += &format!("127.0.0.1 {name}\n");
+        text += &format!("{NOWHERE} {name}\n");
     }
     text
 }

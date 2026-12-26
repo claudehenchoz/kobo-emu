@@ -3,9 +3,11 @@ mod device;
 mod firmware;
 mod image;
 mod panel;
+mod paths;
 mod qmp;
 mod session;
 mod shm;
+mod tools;
 mod viewer;
 
 use std::fs::{self, File};
@@ -21,10 +23,14 @@ use clap::{Parser, Subcommand};
 
 use agent::Agent;
 use device::{Device, Protocol};
+use paths::Paths;
 use session::Session;
 use shm::{Hdr, InputEvent, Shm};
 
 /// Runs real Kobo firmware in QEMU.
+///
+/// Quick start: `doctor`, `start`, `screenshot page.png`, `tap X Y`, `poweroff`.
+/// AGENTS.md next to this program explains how to test and measure apps.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -48,7 +54,48 @@ enum Cmd {
         #[arg(long)]
         firmware: Option<PathBuf>,
     },
-    /// Boot the device
+    /// Check whether this computer has what the emulator needs
+    Doctor,
+    /// Start the device in the background and wait until it is ready; sets it up if needed
+    Start {
+        /// Same as --device
+        model: Option<String>,
+        /// Continue from a snapshot instead of booting
+        #[arg(long)]
+        snapshot: Option<String>,
+        /// Start from the state right after setup; erases everything on the device
+        #[arg(long, conflicts_with = "snapshot")]
+        fresh: bool,
+        /// Open a window
+        #[arg(long)]
+        window: bool,
+        /// Log every screen update and unknown hardware access
+        #[arg(long)]
+        trace: bool,
+    },
+    /// Show whether the device runs, its firmware and its screen size
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Time how fast the screen reacts: measure key next, measure tap 600 800
+    Measure {
+        /// How often to repeat the action
+        #[arg(short = 'n', long, default_value_t = 1)]
+        count: u32,
+        /// The reaction is over when the screen rests this long, in milliseconds
+        #[arg(long, default_value_t = 700)]
+        quiet: u64,
+        /// Seconds to wait for a first screen update
+        #[arg(long, default_value_t = 5)]
+        limit: u64,
+        #[arg(long)]
+        json: bool,
+        /// tap, swipe, key, pen or exec, with its arguments
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        action: Vec<String>,
+    },
+    /// Boot the device in the foreground, with a window
     Run {
         /// Same as --device
         model: Option<String>,
@@ -78,7 +125,10 @@ enum Cmd {
     /// Type commands to run in the guest
     Shell,
     /// Run a shell command in the guest
-    Exec { command: Vec<String> },
+    Exec {
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
     /// Copy a file into the guest
     Push { from: PathBuf, to: String },
     /// Copy a file out of the guest
@@ -116,6 +166,8 @@ enum Cmd {
         #[arg(long, default_value_t = 80)]
         hold: u64,
     },
+    /// Join the emulated network and keep Wi-Fi on, or forget it; restarts the device
+    Wifi { state: Switch },
     /// Plug the USB cable in or out: computer, charger or unplug
     Usb { what: String },
     /// Wait until Nickel shows its first page
@@ -123,11 +175,15 @@ enum Cmd {
         /// Wait until the device has gone to sleep instead
         #[arg(long)]
         asleep: bool,
+        /// Wait until the screen has stopped changing instead
+        #[arg(long, conflicts_with = "asleep")]
+        still: bool,
         /// Give up after this many seconds
         #[arg(long, default_value_t = 180)]
         limit: u64,
     },
-    /// Install KoboRoot.tgz packages with the firmware's own updater
+    /// Install KoboRoot.tgz packages with the firmware's own updater. The names
+    /// nickelmenu and nickeldbus download these mods
     Install {
         #[arg(required = true)]
         packages: Vec<PathBuf>,
@@ -137,9 +193,19 @@ enum Cmd {
     #[command(hide = true)]
     SetClock,
     /// Shut the device down cleanly
-    Poweroff,
+    Poweroff {
+        /// Stop the emulator at once, e.g. when the device hangs
+        #[arg(long)]
+        force: bool,
+    },
     /// Save what the panel shows as a PNG
     Screenshot { file: PathBuf },
+}
+
+#[derive(Clone, Copy, PartialEq, clap::ValueEnum)]
+enum Switch {
+    On,
+    Off,
 }
 
 #[derive(Subcommand)]
@@ -150,48 +216,38 @@ enum SnapshotCmd {
     List,
 }
 
-struct Paths {
-    name: String,
-    repo: PathBuf,
-    /// Persistent state of this device.
-    state: PathBuf,
-    /// Files that only exist while it runs.
-    run: PathBuf,
-}
-
-impl Paths {
-    fn new(device: &str) -> Result<Paths> {
-        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_owned();
-        // A second set of devices, so that tests leave the usual ones alone.
-        let set = std::env::var("KOBO_EMU_SET").map_or_else(|_| String::new(), |set| format!("-{set}"));
-        let state = repo.join(format!("build/devices{set}")).join(device);
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
-        let run = runtime.join(format!("kobo-emu{set}")).join(device);
-        fs::create_dir_all(&state)?;
-        fs::create_dir_all(&run)?;
-        Ok(Paths { name: device.to_owned(), repo, state, run })
-    }
-    fn disk(&self) -> PathBuf {
-        self.state.join("disk.img")
-    }
-    fn shm(&self) -> PathBuf {
-        self.run.join("shm")
-    }
-    fn panel(&self) -> PathBuf {
-        self.run.join("panel")
-    }
-}
-
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let name = match &cli.command {
-        Cmd::Setup { model: Some(model), .. } | Cmd::Run { model: Some(model), .. } => model,
+        Cmd::Setup { model: Some(model), .. } | Cmd::Run { model: Some(model), .. } | Cmd::Start { model: Some(model), .. } => model,
         _ => &cli.device,
     };
     let paths = Paths::new(name)?;
-    let profiles = paths.repo.join("devices");
-    let device = Device::load(&profiles, name)?;
+    if matches!(cli.command, Cmd::Doctor) {
+        return tools::doctor(&paths);
+    }
+    let device = Device::load(&paths.profiles, name)?;
+    paths.create()?;
     match cli.command {
+        Cmd::Doctor => unreachable!(),
+        Cmd::Start { trace, window, snapshot, fresh, .. } => {
+            let snapshot = if fresh { Some(session::FACTORY) } else { snapshot.as_deref() };
+            tools::start(&paths, &device, trace, window, snapshot)
+        }
+        Cmd::Status { json } => tools::status(&paths, &device, json),
+        Cmd::Measure { count, quiet, limit, json, action } => {
+            let words = ["kobo-emu".to_owned()].into_iter().chain(action);
+            let command = Cli::try_parse_from(words).unwrap_or_else(|e| e.exit()).command;
+            let mut act = || match &command {
+                Cmd::Tap { x, y, hold } => tap(&paths, &device, *x, *y, *hold),
+                Cmd::Swipe { x1, y1, x2, y2, duration } => swipe(&paths, &device, (*x1, *y1), (*x2, *y2), *duration),
+                Cmd::Pen { points, tool } => draw(&paths, &device, *tool, points),
+                Cmd::Key { name, hold } => key(&paths, name, *hold),
+                Cmd::Exec { command } => guest(&paths, &command.join(" ")).map(drop),
+                _ => bail!("can only measure tap, swipe, key, pen and exec"),
+            };
+            tools::measure(&paths, count, Duration::from_millis(quiet), Duration::from_secs(limit), json, &mut act)
+        }
         Cmd::Setup { force, firmware, .. } => setup(&paths, &device, force, firmware),
         Cmd::Run { trace, headless, snapshot, .. } => run(&paths, &device, trace, headless, snapshot.as_deref()),
         Cmd::Snapshot { action } => match action {
@@ -221,11 +277,12 @@ fn main() -> Result<()> {
             std::process::exit(status);
         }
         Cmd::Devices => {
-            for name in Device::names(&profiles)? {
-                let device = Device::load(&profiles, &name)?;
-                println!("{name:<16} {}", device.name);
+            for name in Device::names(&paths.profiles)? {
+                let device = Device::load(&paths.profiles, &name)?;
+                let panel = format!("{} x {}, {} dpi", device.panel.width, device.panel.height, device.panel.dpi);
+                println!("{name:<16} {panel:<22} {}", device.name);
                 if device.has_firmware_6 {
-                    println!("{:<16} {}, firmware 6", format!("{name}-6"), device.name);
+                    println!("{:<16} {panel:<22} {}, firmware 6", format!("{name}-6"), device.name);
                 }
             }
             Ok(())
@@ -236,21 +293,30 @@ fn main() -> Result<()> {
         Cmd::Pen { points, tool } => draw(&paths, &device, tool, &points),
         Cmd::Tap { x, y, hold } => tap(&paths, &device, x, y, hold),
         Cmd::Key { name, hold } => key(&paths, &name, hold),
+        Cmd::Wifi { state } => wifi(&paths, &device, state),
         Cmd::Usb { what } => usb(&paths, &device, &what),
-        Cmd::Wait { asleep: true, limit } => wait_for_sleep(&paths, Duration::from_secs(limit)),
+        Cmd::Wait { asleep: true, limit, .. } => wait_for_sleep(&paths, Duration::from_secs(limit)),
+        Cmd::Wait { still: true, limit, .. } => tools::wait_until_still(&paths, Duration::from_millis(700), Duration::from_secs(limit)),
         Cmd::Wait { limit, .. } => wait_for_nickel(&paths, Duration::from_secs(limit)),
         Cmd::Install { packages } => install(&paths, &packages),
         Cmd::SetClock => session::set_clock(&paths),
         Cmd::Reboot => reboot(&paths),
-        Cmd::Poweroff => poweroff(&paths),
+        Cmd::Poweroff { force: true } => kill(&paths),
+        Cmd::Poweroff { .. } => poweroff(&paths),
         Cmd::Screenshot { file } => screenshot(&paths, &device, &file),
     }
 }
 
 fn setup(paths: &Paths, device: &Device, force: bool, firmware: Option<PathBuf>) -> Result<()> {
-    build_disk(paths, device, force, firmware)?;
+    tools::check(paths)?;
+    build_disk(paths, device, force, firmware.clone())?;
     println!("First boot, to create the local account");
-    first_boot(paths)?;
+    if let Err(e) = first_boot(paths, device) {
+        // Seen once on firmware 6: the guest stopped answering.
+        eprintln!("The first boot failed ({e:#}), trying again");
+        build_disk(paths, device, true, firmware)?;
+        first_boot(paths, device)?;
+    }
     session::save_factory(paths)?;
     Ok(fs::remove_file(unfinished(paths))?)
 }
@@ -270,9 +336,10 @@ const DATABASE: &str = "/mnt/onboard/.kobo/KoboReader.sqlite";
 
 /// Nickel creates its database on the first start. Adding a user to it skips
 /// the sign-in, which needs Kobo's servers and a real serial number.
-fn first_boot(paths: &Paths) -> Result<()> {
+fn first_boot(paths: &Paths, device: &Device) -> Result<()> {
     let _ = fs::remove_file(paths.shm());
-    let log = File::create(paths.state.join("first-boot.log"))?;
+    let log_file = paths.state.join("first-boot.log");
+    let log = File::create(&log_file)?;
     let mut child = Command::new(std::env::current_exe()?)
         .args(["--device", &paths.name, "run", "--headless"])
         .env(IN_SETUP, "1")
@@ -280,7 +347,13 @@ fn first_boot(paths: &Paths) -> Result<()> {
         .stdout(log.try_clone()?)
         .stderr(log)
         .spawn()?;
-    let result = add_account(paths);
+    let started = wait_for_nickel_while(paths, START_LIMIT, &mut || {
+        if let Some(status) = child.try_wait()? {
+            bail!("the emulator stopped ({status}):\n{}", fs::read_to_string(&log_file)?.trim());
+        }
+        Ok(())
+    });
+    let result = started.and_then(|()| add_account(paths, device));
     let stopped = result.is_ok() && poweroff(paths).is_ok();
     if !stopped {
         let _ = child.kill();
@@ -292,9 +365,46 @@ fn first_boot(paths: &Paths) -> Result<()> {
     result
 }
 
-fn add_account(paths: &Paths) -> Result<()> {
-    wait_for_nickel(paths, START_LIMIT)?;
+/// Sets whether Nickel knows our network and so joins it. Nickel must not run.
+fn set_network(paths: &Paths, device: &Device, known: Switch) -> Result<()> {
+    let file = if device.firmware_6 { "/mnt/onboard/.kobo/wpa_supplicant.conf" } else { "/etc/wpa_supplicant/wpa_supplicant.conf" };
+    let mut text = String::from("ctrl_interface=/var/run/wpa_supplicant\nupdate_config=1\n");
+    if known == Switch::On {
+        text += "\nnetwork={\n\tssid=\"Kobo Emulator\"\n\tkey_mgmt=NONE\n}\n";
+    }
+    guest(paths, &format!("printf %s {} > {file}; sync", shell_quote(&text))).map(drop)
+}
+
+fn wifi(paths: &Paths, device: &Device, state: Switch) -> Result<()> {
+    const CONF: &str = "'/mnt/onboard/.kobo/Kobo/Kobo eReader.conf'";
+    guest(paths, "killall sickel nickel; sleep 1")?;
+    set_network(paths, device, state)?;
+    // Nickel's own setting for developers
+    let on = "^ForceWifiOn=";
+    guest(paths, &format!("sed -i '/{on}/d' {CONF}"))?;
+    if state == Switch::On {
+        guest(paths, &format!(
+            "grep -q '^.DeveloperSettings' {CONF} || printf '\n[DeveloperSettings]\n' >> {CONF}; \
+             sed -i 's/^.DeveloperSettings.*/&\\nForceWifiOn=true/' {CONF}"
+        ))?;
+    }
+    reboot(paths)?;
+    if state == Switch::Off {
+        return Ok(());
+    }
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while guest(paths, "ifconfig | grep -q 'inet addr:10.0.2'").is_err() {
+        if Instant::now() > deadline {
+            bail!("the device does not connect; try the Wi-Fi settings on its screen");
+        }
+        sleep(Duration::from_millis(500));
+    }
+    Ok(())
+}
+
+fn add_account(paths: &Paths, device: &Device) -> Result<()> {
     guest(paths, "killall sickel nickel; sleep 1; sync")?;
+    set_network(paths, device, Switch::On)?;
     let local = paths.state.join("KoboReader.sqlite");
     let wal = paths.state.join("KoboReader.sqlite-wal");
     pull(paths, DATABASE, &local)?;
@@ -328,6 +438,11 @@ fn wait_for_sleep(paths: &Paths, limit: Duration) -> Result<()> {
 }
 
 fn wait_for_nickel(paths: &Paths, limit: Duration) -> Result<()> {
+    wait_for_nickel_while(paths, limit, &mut || Ok(()))
+}
+
+/// Stops with the error of `check`, e.g. that the emulator has ended.
+fn wait_for_nickel_while(paths: &Paths, limit: Duration, check: &mut dyn FnMut() -> Result<()>) -> Result<()> {
     let deadline = Instant::now() + limit;
     let ready = "names=$(cat /proc/[0-9]*/comm 2> /dev/null); echo \"$names\" | grep -qx nickel && \
                  ! echo \"$names\" | grep -q 'animator.sh' && [ -d /mnt/onboard/.kobo ] && \
@@ -340,6 +455,7 @@ fn wait_for_nickel(paths: &Paths, limit: Duration) -> Result<()> {
         if up {
             return wait_for_page(paths);
         }
+        check()?;
         if Instant::now() > deadline {
             bail!("Nickel did not start, see {}", paths.state.join("console.log").display());
         }
@@ -354,11 +470,10 @@ fn wait_for_page(paths: &Paths) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline {
         sleep(Duration::from_millis(50));
-        let head = shm.get(Hdr::UpdHead);
         // Firmware 6 starts with a black screen while it loads.
         let blank = || fs::read(paths.panel()).is_ok_and(|panel| panel.iter().all(|p| *p == panel[0]));
-        if head != last || shm.get(Hdr::Splash) != 0 || blank() {
-            (last, since) = (head, Instant::now());
+        if shm.redrawn(&mut last) || shm.get(Hdr::Splash) != 0 || blank() {
+            since = Instant::now();
         } else if since.elapsed() > Duration::from_millis(1500) {
             return Ok(());
         }
@@ -389,7 +504,7 @@ fn build_disk(paths: &Paths, device: &Device, force: bool, firmware: Option<Path
     File::create(unfinished(paths))?;
     let firmware = match firmware {
         Some(file) => file,
-        None => firmware::download(&paths.repo.join("build/firmware"), &firmware::find_url(&paths.repo.join("build/firmware"), device)?)?,
+        None => firmware::download(&paths.cache.join("firmware"), &firmware::find_url(&paths.cache.join("firmware"), device)?)?,
     };
     let version = firmware::version_of(&firmware.to_string_lossy())?;
     println!("Building {} with firmware {version}", device.name);
@@ -398,11 +513,12 @@ fn build_disk(paths: &Paths, device: &Device, force: bool, firmware: Option<Path
             device,
             firmware: &firmware,
             version: &version,
-            guest_binary: &paths.repo.join("build/guest/kobo-guest"),
-            modules: &paths.repo.join("build/guest/stubs"),
+            guest_binary: &paths.guest.join("kobo-guest"),
+            modules: &paths.guest.join("stubs"),
         },
         &paths.disk(),
-    )
+    )?;
+    Ok(fs::write(paths.state.join("firmware"), version)?)
 }
 
 /// Stops QEMU when the emulator exits for any reason.
@@ -421,7 +537,6 @@ impl Drop for Qemu {
 
 /// `state` is a saved machine to continue instead of booting.
 fn start_qemu(paths: &Paths, device: &Device, trace: bool, state: Option<&Path>) -> Result<Qemu> {
-    let build = paths.repo.join("build");
     let arg = |p: &Path| p.display().to_string();
     let mut append = format!(
         "console=ttyAMA0 loglevel=6 kobo_root=/dev/mmcblk0p{} kobohw={}",
@@ -431,9 +546,7 @@ fn start_qemu(paths: &Paths, device: &Device, trace: bool, state: Option<&Path>)
     if trace {
         append += ",trace:1";
     }
-    // qemu/build.sh makes a faster one.
-    let own = build.join("qemu/qemu-system-arm");
-    let mut command = Command::new(if own.exists() { own.as_path() } else { Path::new("qemu-system-arm") });
+    let mut command = Command::new(paths::qemu(paths));
     // SAFETY: prctl is async-signal-safe. QEMU must not outlive us, even if we
     // are killed.
     unsafe {
@@ -444,13 +557,27 @@ fn start_qemu(paths: &Paths, device: &Device, trace: bool, state: Option<&Path>)
         });
     }
     if let Some(state) = state {
-        command.args(["-incoming", &format!("file:{}", arg(state))]);
+        // QEMU before 8.2 has no "file:".
+        command.args(["-incoming", &format!("exec:cat {}", shell_quote(&arg(state)))]);
     }
+    // A snapshot needs the machine it was made with, also after a QEMU update.
+    let made_with = state.map(|state| fs::read_to_string(state.with_file_name("machine")).ok());
+    let machine = made_with.clone().flatten().unwrap_or_else(|| "virt".to_owned());
+    // Network boot is of no use, and its ROM is not always installed. Early
+    // snapshots have it, and the card in another slot.
+    let early = made_with == Some(None);
+    let mark = paths.run.join(session::EARLY);
+    if early { fs::write(mark, "")? } else { let _ = fs::remove_file(mark); }
+    let network = if early {
+        vec!["-nic", "user,model=virtio-net-pci,hostname=kobo"]
+    } else {
+        vec!["-netdev", "user,id=net,hostname=kobo", "-device", "virtio-net-pci,netdev=net,romfile="]
+    };
     let child = command
-        .args(["-M", "virt,highmem=off", "-cpu", "cortex-a15", "-display", "none", "-monitor", "none"])
+        .args(["-M", &format!("{machine},highmem=off"), "-cpu", "cortex-a15", "-display", "none", "-monitor", "none"])
         .args(["-m", &device.hardware.ram_mib.to_string(), "-smp", &device.hardware.cpus.to_string()])
-        .args(["-kernel", &arg(&build.join("kernel/arch/arm/boot/zImage"))])
-        .args(["-initrd", &arg(&build.join("guest/initramfs.gz"))])
+        .args(["-kernel", &arg(&paths.guest.join("zImage"))])
+        .args(["-initrd", &arg(&paths.guest.join("initramfs.gz"))])
         .args(["-append", &append])
         .args(["-serial", &format!("file:{}", arg(&paths.state.join("console.log")))])
         .args(["-qmp", &format!("unix:{},server=on,wait=off", arg(&paths.run.join("qmp.sock")))])
@@ -460,12 +587,16 @@ fn start_qemu(paths: &Paths, device: &Device, trace: bool, state: Option<&Path>)
         .args(["-device", "virtio-blk-pci,drive=disk"])
         .args(["-chardev", &format!("socket,id=agent,server=on,wait=off,path={}", arg(&paths.run.join("agent.sock")))])
         .args(["-device", "virtio-serial-pci", "-device", "virtserialport,chardev=agent,name=kobo-emu.agent"])
-        .args(["-nic", "user,model=virtio-net-pci,hostname=kobo"])
+        .args(network)
         .args(["-device", "virtio-rng-pci"])
         .stdin(Stdio::null())
         .spawn()
-        .context("cannot start qemu-system-arm")?;
+        .context("cannot start qemu-system-arm; see `kobo-emu doctor`")?;
     Ok(Qemu(child))
+}
+
+fn is_running(paths: &Paths) -> bool {
+    File::open(paths.state.join("lock")).is_ok_and(|lock| !try_lock(&lock))
 }
 
 fn try_lock(file: &File) -> bool {
@@ -494,7 +625,7 @@ fn run(paths: &Paths, device: &Device, trace: bool, headless: bool, snapshot: Op
         setup(paths, device, false, None)?;
     }
     let mut session = Session::start(paths, device, trace, snapshot)?;
-    if snapshot.is_some() {
+    if snapshot.is_some_and(|name| name != session::FACTORY) {
         // Needs the session to run, so another process does it.
         Command::new(std::env::current_exe()?).args(["--device", &paths.name, "set-clock"]).spawn()?;
     }
@@ -605,6 +736,7 @@ fn install(paths: &Paths, packages: &[PathBuf]) -> Result<()> {
     let merged = paths.run.join("KoboRoot.tgz");
     let mut out = tar::Builder::new(flate2::write::GzEncoder::new(File::create(&merged)?, flate2::Compression::fast()));
     for package in packages {
+        let package = &tools::package(paths, package.clone())?;
         let file = File::open(package).with_context(|| package.display().to_string())?;
         let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
         for entry in archive.entries()? {
@@ -626,15 +758,30 @@ fn install(paths: &Paths, packages: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
+fn kill(paths: &Paths) -> Result<()> {
+    if !is_running(paths) {
+        bail!("the emulator is not running");
+    }
+    let pid: i32 = fs::read_to_string(paths.state.join("lock"))?.trim().parse()?;
+    // SAFETY: plain system call. The process holds the lock, so it is ours, and
+    // QEMU ends with it.
+    unsafe { libc::kill(pid, libc::SIGTERM) };
+    wait_until_off(paths, || ())
+}
+
 fn poweroff(paths: &Paths) -> Result<()> {
     let shm = Shm::open(&paths.shm())?;
     guest(paths, "sync; (sleep 1; poweroff) > /dev/null 2>&1 &")?;
+    wait_until_off(paths, || shm.set(Hdr::Wake, shm.get(Hdr::Wake).wrapping_add(1)))
+}
+
+fn wait_until_off(paths: &Paths, nudge: impl Fn()) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(40);
-    while File::open(paths.state.join("lock")).is_ok_and(|_| lock_device(paths).is_err()) {
+    while is_running(paths) {
         if Instant::now() > deadline {
             bail!("the device did not shut down");
         }
-        shm.set(Hdr::Wake, shm.get(Hdr::Wake).wrapping_add(1));
+        nudge();
         sleep(Duration::from_millis(200));
     }
     Ok(())

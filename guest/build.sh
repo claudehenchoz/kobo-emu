@@ -40,4 +40,5 @@ clang --target=arm-linux-gnueabi -mcpu=cortex-a9 -mfloat-abi=soft -marm -Os -sta
 cp "$OUT/kobo-guest" "$OUT/ramfs/init"
 cp "$OUT/mod/kobohw.ko" "$OUT/ramfs/"
 (cd "$OUT/ramfs" && printf 'init\nkobohw.ko\n' | cpio -o -H newc --quiet -R 0:0 | gzip -1) > "$OUT/initramfs.gz"
+cp "$KOUT/arch/arm/boot/zImage" "$OUT/"
 ls -l "$OUT/initramfs.gz" "$OUT/kobo-guest"

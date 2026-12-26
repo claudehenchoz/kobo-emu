@@ -1,10 +1,20 @@
 #!/bin/sh
-# Build the guest kernel with clang/lld. Usage: kernel/build.sh [make targets]
+# Download Linux and build the guest kernel with clang/lld.
+# Usage: kernel/build.sh [make targets]
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SRC=${KSRC:-$ROOT/build/src/linux-6.12.123}
+VERSION=6.12.123
+SHA256=392e4f76ff9c70efabf4dc6d35ed340934b8b8c58e1c02fe8e19c53d842d37d5
+SRC=${KSRC:-$ROOT/build/src/linux-$VERSION}
 OUT=$ROOT/build/kernel
 mkdir -p "$OUT"
+export KBUILD_BUILD_USER=kobo-emu KBUILD_BUILD_HOST=kobo-emu
+if [ ! -f "$SRC/Makefile" ]; then
+    mkdir -p "$ROOT/build/src"
+    [ -f "$SRC.tar.xz" ] || curl -fL -o "$SRC.tar.xz" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$VERSION.tar.xz"
+    echo "$SHA256  $SRC.tar.xz" | sha256sum -c -
+    tar xf "$SRC.tar.xz" -C "$ROOT/build/src"
+fi
 mk() { make -s -C "$SRC" O="$OUT" ARCH=arm LLVM=1 LLVM_IAS=1 "$@"; }
 # The driver adds Kobo's /sys/power/state-extended, so it needs this symbol.
 grep -q 'EXPORT_SYMBOL_GPL(power_kobj)' "$SRC/kernel/power/main.c" ||

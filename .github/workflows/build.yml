@@ -1,0 +1,135 @@
+# Builds and tests every push. A tag like v0.1.0 also publishes a release.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  guest:
+    name: kernel and guest files
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            build/guest/zImage
+            build/guest/initramfs.gz
+            build/guest/kobo-guest
+            build/guest/stubs/*.ko
+          key: guest-${{ hashFiles('kernel/**', 'guest/**') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm make flex bison bc cpio rsync libssl-dev
+          JOBS=$(nproc) kernel/build.sh
+          guest/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guest
+          path: |
+            build/guest/zImage
+            build/guest/initramfs.gz
+            build/guest/kobo-guest
+            build/guest/stubs/*.ko
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: program and package
+    needs: guest
+    runs-on: ubuntu-latest
+    # The oldest supported system: the program needs its glibc or a newer one.
+    container: ubuntu:22.04
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends gcc libc6-dev ca-certificates curl git python3
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy --default-toolchain 1.101.0
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            host/target
+          key: host-${{ hashFiles('host/Cargo.lock', '.github/workflows/build.yml') }}
+      - if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" host/Cargo.toml
+      - run: cargo clippy --locked --release --all-targets --manifest-path host/Cargo.toml -- -D warnings
+      - run: cargo test --locked --release --manifest-path host/Cargo.toml
+      - run: cargo build --locked --release --manifest-path host/Cargo.toml
+      - uses: actions/download-artifact@v8
+        with:
+          name: guest
+          path: build/guest
+      - run: ./package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: build/release/*.tar.gz*
+          if-no-files-found: error
+          retention-days: 7
+
+  test:
+    name: try it on Ubuntu 22.04
+    needs: package
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    timeout-minutes: 30
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends qemu-system-arm e2fsprogs python3
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+      # Kobo's firmware is downloaded for this and thrown away; do not cache or
+      # upload it, nor screenshots.
+      - run: |
+          sha256sum -c kobo-emu-x86_64-linux.tar.gz.sha256
+          tar xzf kobo-emu-x86_64-linux.tar.gz
+          tests/smoke.sh kobo-emu-x86_64-linux/kobo-emu
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The GPL asks for the source of the kernel in the package.
+          version=$(sed -n 's/^VERSION=//p' kernel/build.sh)
+          curl -fsSLO "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$version.tar.xz"
+          echo "$(sed -n 's/^SHA256=//p' kernel/build.sh)  linux-$version.tar.xz" | sha256sum -c -
+          cat > notes.md <<'EOF'
+          Install or update on Linux (x86-64), then follow what it prints:
+
+              curl -fsSL https://raw.githubusercontent.com/claudehenchoz/kobo-emu/main/install.sh | sh
+
+          Or unpack `kobo-emu-x86_64-linux.tar.gz` anywhere and run `kobo-emu doctor`. The
+          README lists the requirements. Kobo's firmware is not included: `kobo-emu`
+          downloads it from Kobo's servers. The `linux-*.tar.xz` is the source of the kernel
+          in the package; you do not need it to use kobo-emu.
+          EOF
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "kobo-emu ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md kobo-emu-x86_64-linux.tar.gz kobo-emu-x86_64-linux.tar.gz.sha256 "linux-$version.tar.xz"

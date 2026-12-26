@@ -13,12 +13,16 @@ use crate::device::Device;
 use crate::panel::Panel;
 use crate::qmp::Qmp;
 use crate::shm::{Hdr, Shm};
-use crate::{guest, lock_device, start_qemu, try_lock, unlock, Paths, Qemu};
+use crate::paths::Paths;
+use crate::{guest, is_running, lock_device, start_qemu, try_lock, unlock, Qemu};
 
 /// Asks the running emulator to restore a snapshot or the freshly set-up state.
 const REQUEST: &str = "restore";
 /// Snapshot of the disk right after setup; not a valid name for users.
 pub const FACTORY: &str = ".factory";
+/// Exists while a machine runs that continues a snapshot from before 0.1.0.
+/// Snapshots of it must not say what machine they need, like that one.
+pub const EARLY: &str = "early";
 
 pub struct Session<'a> {
     paths: &'a Paths,
@@ -201,6 +205,11 @@ pub fn save(paths: &Paths, name: &str) -> Result<()> {
         // Let the viewer finish drawing what the guest has sent.
         std::thread::sleep(Duration::from_millis(50));
         qmp.save_state(&part.join("ram"))?;
+        let machine = qmp.run("qom-get", json!({ "path": "/machine", "property": "type" }))?;
+        let machine = machine.as_str().context("no machine type")?;
+        if !paths.run.join(EARLY).exists() {
+            fs::write(part.join("machine"), machine.trim_end_matches("-machine"))?;
+        }
         fs::copy(paths.panel(), part.join("panel"))?;
         copy_disk(&paths.disk(), &part.join("disk.img"))
     })();
@@ -220,7 +229,7 @@ pub fn load(paths: &Paths, name: &str) -> Result<()> {
         check_name(name)?;
     }
     ensure!(snapshot_dir(paths, name).join("disk.img").exists(), "there is no snapshot {name}");
-    ensure!(lock_device(paths).is_err(), "the emulator is not running; use run --snapshot {name}");
+    ensure!(is_running(paths), "the emulator is not running; use start --snapshot {name} or start --fresh");
     let request = paths.run.join(REQUEST);
     fs::write(&request, name)?;
     let deadline = Instant::now() + Duration::from_secs(30);

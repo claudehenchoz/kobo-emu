@@ -6,27 +6,41 @@ first Kobo Touch to the Libra Colour. The four newest can also run firmware 6,
 as a second machine: `libra-colour-6`, `clara-bw-6`, `clara-colour-6`,
 `elipsa-2e-6`.
 
-## Build
+**Agents: read [AGENTS.md](AGENTS.md).** For your own project, tell yours something
+like: *"Test the app with https://github.com/claudehenchoz/kobo-emu, see its
+AGENTS.md."*
 
-Needs `qemu-system-arm`, clang, lld, Rust, e2fsprogs, zstd, cpio, and the
-Linux 6.12.123 source unpacked in `build/src/linux-6.12.123`.
+## Install
 
-    kernel/build.sh && guest/build.sh && cargo build --manifest-path host/Cargo.toml
-    alias kobo-emu=$PWD/host/target/debug/kobo-emu
+    sudo apt install qemu-system-arm e2fsprogs      # Debian, Ubuntu
+    curl -fsSL https://raw.githubusercontent.com/claudehenchoz/kobo-emu/main/install.sh | sh
+    kobo-emu doctor                                 # is everything there?
 
-Optional, for faster page turns: `qemu/build.sh` downloads QEMU 11.2.0 and builds
-it for your processor, with a small patch. It needs ninja and the headers of glib
-and libslirp, and takes a few minutes. `kobo-emu` uses the result in `build/qemu`
-if it is there. Run it again if an update of your system breaks it.
+The script puts the [latest release](https://github.com/claudehenchoz/kobo-emu/releases)
+in `~/.local/lib/kobo-emu` and a link in `~/.local/bin`, and needs no root. You can also
+unpack the archive anywhere and run `kobo-emu` in it. To update, run it again.
+
+| Your computer needs | |
+|---|---|
+| Linux on x86-64 | with glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 or later, Arch |
+| QEMU 6.2 or newer | `qemu-system-arm`; on Arch and Fedora that is also the package name |
+| e2fsprogs | `mke2fs` and `debugfs` |
+| curl, tar | only for the install script |
+| 2 GB of disk for each model | in `~/.local/share/kobo-emu`, or `KOBO_EMU_HOME` |
+| 1 GB of free memory | for each running model |
+| internet | when a model is first set up: 100 to 350 MB from Kobo's servers |
+| X11 or Wayland | only for the window |
+
+It needs no KVM, and works in containers and CI.
 
 ## Use
 
-    kobo-emu setup                  # download firmware, build storage, first boot
-    kobo-emu run                    # window; add --headless for scripts and CI
-    kobo-emu wait                   # until Nickel shows its first page
+    kobo-emu start --window         # first time: download firmware, build storage
+    kobo-emu poweroff
 
-These use the Libra H2O. For another model, name it: `kobo-emu setup sage`,
-`kobo-emu run sage`, and `kobo-emu -d sage tap 100 200` for all other commands.
+`start` returns when the device is ready; without `--window` it runs unseen.
+These use the Libra H2O. For another model, name it: `kobo-emu start sage`, and
+`kobo-emu -d sage tap 100 200` for all other commands.
 
 In the window the mouse is your finger. On the Elipsas, Sage and Libra Colour
 the right button is the pen and the middle button its eraser.
@@ -37,22 +51,27 @@ From another terminal, while it runs:
 
 | Command | |
 |---|---|
-| `install a/KoboRoot.tgz b/KoboRoot.tgz` | install mods with the firmware's updater |
+| `install a/KoboRoot.tgz b/KoboRoot.tgz` | install mods with the firmware's updater; `install nickelmenu` and `nickeldbus` download these |
 | `push FILE PATH`, `pull PATH FILE` | copy files |
 | `exec 'CMD'`, `shell`, `logs -f` | run commands, read the system log |
 | `tap X Y [--hold MS]`, `swipe X1 Y1 X2 Y2`, `key next` | input, in panel pixels |
 | `pen X1 Y1 X2 Y2 ... [--tool erase\|highlight]` | draw with the Kobo Stylus |
 | `screenshot out.png` | what the panel shows, without ghosts |
+| `wait --still` | wait until the screen has stopped changing |
+| `measure -n 10 key next` | time the screen's reaction |
+| `wifi on`, `wifi off` | join the emulated network, or forget it |
 | `key power`, then `wait --asleep` | put it to sleep and wait until the kernel is suspended; any command wakes it |
 | `usb computer`, `usb charger`, `usb unplug` | plug events; tap Connect on the screen |
 | `snapshot save\|load\|delete NAME`, `snapshot list` | whole running device, about 1 s |
 | `reset` | back to the state after `setup` |
-| `reboot`, `poweroff` | |
+| `reboot`, `poweroff`, `status` | |
 
-`run --snapshot NAME` starts from a snapshot instead of booting.
+`start --snapshot NAME` starts from a snapshot instead of booting, `start --fresh` from
+the state after setup. `run` is like `start`, but stays in the foreground. `setup`
+only prepares a model. Devices are separate for each value of `KOBO_EMU_SET`.
 
 Books copied with `push` appear after a USB session or a library rescan, like
-on the device. For Wi-Fi, turn it on in Nickel and choose "Kobo Emulator".
+on the device. The Wi-Fi icon joins the network "Kobo Emulator".
 
 ## What is real and what is not
 
@@ -76,8 +95,28 @@ on the device. For Wi-Fi, turn it on in Nickel and choose "Kobo Emulator".
   leave a faint ghost of the old picture. How strong is a guess.
 - The pen writes in PDFs and KEPUBs. New notebooks do not work: Kobo delivers
   their handwriting files only by sync.
-- Speed differs from the device. Do not measure performance here.
-- `build/` holds Kobo's files. Do not publish it.
+- Speed differs from the device. `measure` can compare two versions of an app, but
+  does not tell how fast they are on a Kobo.
+- The devices and downloads are Kobo's files. Do not publish them.
+
+## Build
+
+Needs clang, lld, llvm, make, flex, bison, bc, cpio, rsync, curl, the headers of OpenSSL, and
+Rust, besides the packages above. The first command downloads Linux (150 MB).
+
+    kernel/build.sh && guest/build.sh && cargo build --manifest-path host/Cargo.toml
+    alias kobo-emu=$PWD/host/target/debug/kobo-emu
+
+A checkout keeps its devices in `build/devices`, apart from those of an installed
+release. `tests/smoke.sh` tries most features, `tests/devices.sh` all models, and
+`package.sh` packs a release. GitHub builds and tests each push; a tag such as
+`v0.1.0`, equal to the version in `host/Cargo.toml`, publishes a release.
+
+Optional, for page turns that are about a third faster: `qemu/build.sh` downloads
+QEMU 11.2.0 and builds it for your processor, with a small patch. It needs ninja and
+the headers of glib and libslirp, and takes a few minutes. A checkout uses the result
+in `build/qemu` if it is there; an installed release does with
+`KOBO_EMU_QEMU=.../build/qemu/qemu-system-arm`.
 
 ## License
 
